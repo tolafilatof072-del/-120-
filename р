@@ -1,5 +1,7 @@
 name: build
 on: [push, workflow_dispatch]
+permissions:
+  contents: write
 jobs:
   apk:
     runs-on: ubuntu-latest
@@ -35,7 +37,6 @@ jobs:
           cat > gradle.properties <<'EOF'
           org.gradle.jvmargs=-Xmx2g
           android.useAndroidX=false
-          kotlin.code.style=official
           EOF
           cat > app/build.gradle <<'EOF'
           plugins {
@@ -87,36 +88,30 @@ jobs:
           import android.widget.TextView
 
           class MainActivity : Activity() {
-
               private lateinit var info: TextView
 
               override fun onCreate(savedInstanceState: Bundle?) {
                   super.onCreate(savedInstanceState)
-
                   val box = LinearLayout(this).apply {
                       orientation = LinearLayout.VERTICAL
                       gravity = Gravity.CENTER
                       setPadding(48, 96, 48, 48)
                   }
-
                   info = TextView(this).apply {
                       textSize = 18f
                       gravity = Gravity.CENTER
                   }
                   box.addView(info)
-
                   for (hz in intArrayOf(60, 90, 120, 144)) {
                       box.addView(Button(this).apply {
                           text = "$hz Hz"
                           setOnClickListener { setRate(hz); refresh() }
                       })
                   }
-
                   box.addView(Button(this).apply {
                       text = "Авто"
                       setOnClickListener { setRate(0); refresh() }
                   })
-
                   setContentView(box)
                   refresh()
               }
@@ -124,13 +119,11 @@ jobs:
               private fun setRate(hz: Int) {
                   shell("settings put system peak_refresh_rate $hz")
                   shell("settings put system min_refresh_rate $hz")
-
                   val dm = getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
                   val display: Display = dm.getDisplay(Display.DEFAULT_DISPLAY)
                   val mode = display.supportedModes
                       .filter { hz == 0 || Math.abs(it.refreshRate - hz) < 2f }
                       .maxByOrNull { it.refreshRate }
-
                   val lp = window.attributes
                   if (mode != null) lp.preferredDisplayModeId = mode.modeId
                   window.attributes = lp
@@ -161,3 +154,8 @@ jobs:
         with:
           name: rb120-apk
           path: app/build/outputs/apk/debug/app-debug.apk
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0
+          name: RB 120 FPS
+          files: app/build/outputs/apk/debug/app-debug.apk
