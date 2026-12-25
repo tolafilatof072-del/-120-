@@ -1,0 +1,163 @@
+name: build
+on: [push, workflow_dispatch]
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+      - name: Generate project
+        run: |
+          mkdir -p app/src/main/java/com/example/rb120
+          cat > settings.gradle <<'EOF'
+          pluginManagement {
+              repositories { google(); mavenCentral(); gradlePluginPortal() }
+          }
+          dependencyResolutionManagement {
+              repositories { google(); mavenCentral() }
+          }
+          rootProject.name = 'rb120'
+          include ':app'
+          EOF
+          cat > build.gradle <<'EOF'
+          plugins {
+              id 'com.android.application' version '8.5.2' apply false
+              id 'org.jetbrains.kotlin.android' version '1.9.24' apply false
+          }
+          EOF
+          cat > gradle.properties <<'EOF'
+          org.gradle.jvmargs=-Xmx2g
+          android.useAndroidX=false
+          kotlin.code.style=official
+          EOF
+          cat > app/build.gradle <<'EOF'
+          plugins {
+              id 'com.android.application'
+              id 'org.jetbrains.kotlin.android'
+          }
+          android {
+              namespace 'com.example.rb120'
+              compileSdk 34
+              defaultConfig {
+                  applicationId 'com.example.rb120'
+                  minSdk 26
+                  targetSdk 34
+                  versionCode 1
+                  versionName '1.0'
+              }
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_17
+                  targetCompatibility JavaVersion.VERSION_17
+              }
+              kotlinOptions { jvmTarget = '17' }
+          }
+          EOF
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <application android:label="RB 120 FPS"
+                  android:theme="@android:style/Theme.Material.NoActionBar">
+                  <activity android:name=".MainActivity" android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          EOF
+          cat > app/src/main/java/com/example/rb120/MainActivity.kt <<'EOF'
+          package com.example.rb120
+
+          import android.app.Activity
+          import android.content.Context
+          import android.hardware.display.DisplayManager
+          import android.os.Bundle
+          import android.view.Display
+          import android.view.Gravity
+          import android.widget.Button
+          import android.widget.LinearLayout
+          import android.widget.TextView
+
+          class MainActivity : Activity() {
+
+              private lateinit var info: TextView
+
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+
+                  val box = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      gravity = Gravity.CENTER
+                      setPadding(48, 96, 48, 48)
+                  }
+
+                  info = TextView(this).apply {
+                      textSize = 18f
+                      gravity = Gravity.CENTER
+                  }
+                  box.addView(info)
+
+                  for (hz in intArrayOf(60, 90, 120, 144)) {
+                      box.addView(Button(this).apply {
+                          text = "$hz Hz"
+                          setOnClickListener { setRate(hz); refresh() }
+                      })
+                  }
+
+                  box.addView(Button(this).apply {
+                      text = "Авто"
+                      setOnClickListener { setRate(0); refresh() }
+                  })
+
+                  setContentView(box)
+                  refresh()
+              }
+
+              private fun setRate(hz: Int) {
+                  shell("settings put system peak_refresh_rate $hz")
+                  shell("settings put system min_refresh_rate $hz")
+
+                  val dm = getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
+                  val display: Display = dm.getDisplay(Display.DEFAULT_DISPLAY)
+                  val mode = display.supportedModes
+                      .filter { hz == 0 || Math.abs(it.refreshRate - hz) < 2f }
+                      .maxByOrNull { it.refreshRate }
+
+                  val lp = window.attributes
+                  if (mode != null) lp.preferredDisplayModeId = mode.modeId
+                  window.attributes = lp
+              }
+
+              private fun shell(cmd: String) {
+                  Thread {
+                      try {
+                          Runtime.getRuntime().exec(arrayOf("su", "-c", cmd)).waitFor()
+                      } catch (e: Exception) {
+                          try {
+                              Runtime.getRuntime().exec(arrayOf("sh", "-c", cmd)).waitFor()
+                          } catch (_: Exception) { }
+                      }
+                  }.start()
+              }
+
+              private fun refresh() {
+                  val dm = getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
+                  val display = dm.getDisplay(Display.DEFAULT_DISPLAY)
+                  info.text = "Текущая частота: %.0f Hz".format(display.refreshRate)
+              }
+          }
+          EOF
+      - name: Build
+        run: gradle assembleDebug --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rb120-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
